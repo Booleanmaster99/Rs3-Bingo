@@ -471,8 +471,10 @@ function loadFromHash(){
   const g=decodeFromUrl(hash.slice(1));return g;
 }
 function copyUrl(){
-  const url=window.location.href.split("#")[0]+"#c"+encodeFullUrl();
-  navigator.clipboard.writeText(url).then(()=>showToast("🔗 Card link copied!","#a78bfa")).catch(()=>window.prompt("Copy this link:",url));
+  const url = window.location.href.split("#")[0] + "#c" + getChecksHash();
+  navigator.clipboard.writeText(url)
+    .then(() => showToast("🔗 Card link copied!", "#a78bfa"))
+    .catch(() => window.prompt("Copy this link:", url));
 }
 function showToast(msg,color){
   const t=document.getElementById("toast");
@@ -521,12 +523,23 @@ function render(){
 }
 
 // ── Init ──────────────────────────────────────────────────────────────────
-const fromHash=loadFromHash();
-if(fromHash){grid=fromHash;}else{buildCard();}
+// Card is always fixed — only load checks from URL if present
+buildCard();
+const hash = window.location.hash.slice(1);
+if(hash) {
+  const checksStr = hash.slice(1); // skip the 'c' or 'p' prefix
+  const bits = decodeChecks(checksStr);
+  if(bits) {
+    grid.forEach((cell, pos) => {
+      if(pos === 12 || cell.free) return;
+      const idx = pos < 12 ? pos : pos - 1;
+      cell.checked = !!bits[idx];
+    });
+  }
+}
 render();
-if(currentUser){setUser(currentUser);closeModal();}
-else setTimeout(openModal,400);
 </script>
 </body>
 </html>
+
 

@@ -457,10 +457,13 @@ function escHtml(s){ return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace
 function shuffle(a){const b=[...a];for(let i=b.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[b[i],b[j]]=[b[j],b[i]];}return b;}
 
 function buildCard(){
-  const pool=shuffle([...FIXED,...shuffle(FILLER).slice(0,14)]);
-  grid=Array.from({length:25},(_,i)=>{
-    if(i===12)return{task:{id:-1,cat:null,fb:"✦",img:null,text:"FREE SPACE"},checked:true,free:true};
-    return{task:pool[i<12?i:i-1],checked:false,free:false};
+  // Fixed card order — matches the screenshot exactly
+  const FIXED_ORDER = [18, 24, 2, 9, 1, 21, 4, 25, 13, 22, 15, 11, 28, 5, 7, 32, 10, 31, 8, 20, 0, 6, 29, 3];
+  grid = Array.from({length: 25}, (_, i) => {
+    if(i === 12) return {task:{id:-1,cat:null,fb:"✦",img:null,text:"FREE SPACE"},checked:true,free:true};
+    const idx = i < 12 ? i : i - 1;
+    const task = ALL_TASKS.find(t => t.id === FIXED_ORDER[idx]);
+    return {task, checked:false, free:false};
   });
 }
 function loadFromHash(){
@@ -526,3 +529,4 @@ else setTimeout(openModal,400);
 </script>
 </body>
 </html>
+

@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>RS3 PVM Bingo</title>
+<!--
+  ════════════════════════════════════════════════════
+  SUPABASE SETUP (do this once, takes ~2 mins)
+  ════════════════════════════════════════════════════
+  1. Go to https://supabase.com and create a free account
+  2. Click "New Project" — name it anything
+  3. Once created, go to the SQL Editor and run this:
+
+  create table bingo_progress (
+    username   text primary key,
+    card_hash  text not null,
+    checks     text not null,
+    updated_at timestamptz default now()
+  );
+  alter table bingo_progress enable row level security;
+  create policy "Anyone can read/write"
+    on bingo_progress for all
+    using (true) with check (true);
+
+  4. Go to Settings → API
+     Copy your Project URL and anon/public key
+  5. Paste them into SUPABASE_URL and SUPABASE_KEY below
+  6. Save as index.html, push to GitHub Pages — done!
+  ════════════════════════════════════════════════════
+-->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap');
+*{box-sizing:border-box;margin:0;padding:0;}
+body{background:linear-gradient(135deg,#0a0a0f 0%,#0d0d18 50%,#0a0a0f 100%);min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:20px 12px 52px;font-family:'Inter','Segoe UI',system-ui,sans-serif;color:#e2e8f0;}
+
+/* Tabs */
+.tabs{display:flex;gap:0;margin-bottom:24px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:3px;width:min(340px,90vw);}
+.tab{flex:1;padding:8px 0;text-align:center;font-family:'Space Grotesk',sans-serif;font-size:12px;font-weight:600;letter-spacing:.5px;text-transform:uppercase;border-radius:8px;cursor:pointer;color:#475569;transition:all .18s;border:none;background:none;}
+.tab.active{background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;box-shadow:0 2px 12px rgba(79,70,229,.4);}
+
+/* Bingo card */
+.cell{aspect-ratio:1;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07);border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:5px 4px;cursor:pointer;transition:all .18s cubic-bezier(.4,0,.2,1);position:relative;overflow:hidden;user-select:none;}
+.cell::before{content:'';position:absolute;inset:0;background:linear-gradient(135deg,rgba(255,255,255,.03) 0%,transparent 60%);pointer-events:none;}
+.cell:hover{background:rgba(255,255,255,.07);transform:scale(1.04) translateY(-1px);z-index:2;}
+.cell.chk{background:rgba(16,185,129,.08);border-color:rgba(16,185,129,.35);}
+.cell.free{background:rgba(139,92,246,.08);border-color:rgba(139,92,246,.35);cursor:default;}
+.cell.win{animation:winGlow 1.2s ease-in-out infinite alternate;}
+@keyframes winGlow{from{box-shadow:0 0 8px rgba(251,191,36,.3),inset 0 0 8px rgba(251,191,36,.05);border-color:rgba(251,191,36,.4);}to{box-shadow:0 0 22px rgba(251,191,36,.7),inset 0 0 15px rgba(251,191,36,.1);border-color:rgba(251,191,36,.9);}}
+.cell img{width:clamp(20px,4vw,30px);height:clamp(20px,4vw,30px);object-fit:contain;image-rendering:pixelated;margin-bottom:3px;filter:drop-shadow(0 1px 3px rgba(0,0,0,.7));}
+.cell.chk img{filter:drop-shadow(0 0 4px rgba(52,211,153,.5)) brightness(1.1);}
+
+/* Leaderboard */
+.lb-row{display:flex;align-items:center;gap:12px;padding:12px 16px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);border-radius:10px;transition:all .18s;cursor:default;}
+.lb-row:hover{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.1);}
+.lb-row.me{border-color:rgba(124,58,237,.4);background:rgba(124,58,237,.06);}
+.lb-row.me .lb-name{color:#a78bfa;}
+.lb-rank{font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:15px;width:28px;text-align:center;flex-shrink:0;}
+.lb-rank.gold{color:#fbbf24;text-shadow:0 0 10px rgba(251,191,36,.5);}
+.lb-rank.silver{color:#94a3b8;}
+.lb-rank.bronze{color:#fb923c;}
+.lb-name{font-weight:600;font-size:14px;flex:1;color:#e2e8f0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.lb-bar-wrap{width:120px;flex-shrink:0;}
+.lb-bar-track{height:6px;background:rgba(255,255,255,.06);border-radius:3px;overflow:hidden;}
+.lb-bar-fill{height:100%;border-radius:3px;background:linear-gradient(90deg,#4f46e5,#a78bfa);transition:width .6s cubic-bezier(.4,0,.2,1);}
+.lb-count{font-family:'Space Grotesk',sans-serif;font-size:11px;font-weight:700;color:#64748b;width:38px;text-align:right;flex-shrink:0;}
+.lb-bingo{font-size:11px;margin-left:2px;}
+.lb-updated{font-size:10px;color:#1e293b;margin-top:3px;}
+
+/* Shared */
+.btn{font-family:'Space Grotesk',sans-serif;font-size:11px;font-weight:600;letter-spacing:.5px;padding:9px 18px;border-radius:8px;cursor:pointer;transition:all .18s;border:none;text-transform:uppercase;}
+.btn-purple{background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;box-shadow:0 4px 15px rgba(79,70,229,.3);}
+.btn-purple:hover{transform:translateY(-1px);box-shadow:0 6px 20px rgba(79,70,229,.5);}
+.btn-green{background:linear-gradient(135deg,#059669,#10b981);color:#fff;box-shadow:0 4px 15px rgba(16,185,129,.3);}
+.btn-green:hover{transform:translateY(-1px);box-shadow:0 6px 20px rgba(16,185,130,.4);}
+.btn-orange{background:linear-gradient(135deg,#c2410c,#ea580c);color:#fff;box-shadow:0 4px 15px rgba(234,88,12,.3);}
+.btn-orange:hover{transform:translateY(-1px);box-shadow:0 6px 20px rgba(234,88,12,.5);}
+.btn-ghost{background:rgba(255,255,255,.05);color:#94a3b8;border:1px solid rgba(255,255,255,.1);}
+.btn-ghost:hover{background:rgba(255,255,255,.09);color:#e2e8f0;}
+.tag{font-size:7px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;border-radius:3px;padding:1px 4px;margin-bottom:3px;line-height:1.4;}
+.toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);padding:10px 22px;border-radius:10px;font-size:13px;font-weight:600;font-family:'Space Grotesk',sans-serif;pointer-events:none;z-index:999;white-space:nowrap;transition:opacity .3s;box-shadow:0 8px 32px rgba(0,0,0,.4);opacity:0;}
+.toast.show{opacity:1;}
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.7);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;z-index:100;}
+.modal{background:#0f0f1a;border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:28px;width:min(380px,90vw);display:flex;flex-direction:column;gap:14px;}
+.modal h2{font-family:'Space Grotesk',sans-serif;font-size:18px;font-weight:700;color:#e2e8f0;}
+.modal p{font-size:13px;color:#64748b;line-height:1.6;}
+.modal input{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:10px 14px;color:#e2e8f0;font-size:14px;font-family:'Inter',sans-serif;outline:none;transition:border-color .2s;}
+.modal input:focus{border-color:#7c3aed;}
+.modal input::placeholder{color:#334155;}
+.modal-row{display:flex;gap:8px;}
+.user-pill{display:inline-flex;align-items:center;gap:6px;background:rgba(124,58,237,.1);border:1px solid rgba(124,58,237,.3);border-radius:20px;padding:4px 12px;font-size:11px;color:#a78bfa;font-family:'Space Grotesk',sans-serif;font-weight:600;}
+.user-pill button{background:none;border:none;color:#7c3aed;cursor:pointer;font-size:13px;line-height:1;padding:0 2px;}
+.spin{display:inline-block;animation:spin .7s linear infinite;}
+@keyframes spin{to{transform:rotate(360deg);}}
+</style>
+</head>
+<body>
+<div class="toast" id="toast"></div>
+
+<!-- Username modal -->
+<div class="modal-bg" id="modalBg">
+  <div class="modal">
+    <h2>👤 Your RS username</h2>
+    <p>Enter your RuneScape username to save and load your progress from any device. No account needed.</p>
+    <input id="modalInput" placeholder="e.g. Zezima" maxlength="30" autocomplete="off"/>
+    <div id="modalError" style="font-size:12px;color:#f87171;display:none;"></div>
+    <div class="modal-row">
+      <button class="btn btn-purple" style="flex:1" onclick="confirmUsername()">Save & Continue</button>
+      <button class="btn btn-ghost" onclick="closeModal()">Skip</button>
+    </div>
+    <p style="font-size:11px;color:#1e293b;">You can set this later with the Save Progress button.</p>
+  </div>
+</div>
+
+<!-- Header -->
+<div style="text-align:center;margin-bottom:18px;">
+  <div style="font-family:'Space Grotesk',sans-serif;font-size:10px;letter-spacing:5px;color:#334155;text-transform:uppercase;margin-bottom:6px;">RuneScape 3</div>
+  <h1 style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:clamp(26px,6vw,42px);letter-spacing:-1px;background:linear-gradient(135deg,#a78bfa,#60a5fa,#34d399);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;margin-bottom:6px;">PVM Bingo</h1>
+  <div id="userPillWrap" style="display:none;justify-content:center;margin-bottom:6px;">
+    <div class="user-pill">
+      <span>🎮</span>
+      <span id="userPillName"></span>
+      <button onclick="changeUser()" title="Change username">✕</button>
+    </div>
+  </div>
+  <div style="width:240px;height:1px;background:linear-gradient(90deg,transparent,rgba(167,139,250,.4),transparent);margin:10px auto 0;"></div>
+</div>
+
+<!-- Tabs -->
+<div class="tabs">
+  <button class="tab active" id="tabCard" onclick="switchTab('card')">🎯 My Card</button>
+  <button class="tab" id="tabLb" onclick="switchTab('lb')">🏆 Leaderboard</button>
+</div>
+
+<!-- ══ CARD TAB ══════════════════════════════════════════════ -->
+<div id="viewCard">
+  <div id="legend" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:14px;max-width:560px;"></div>
+  <div style="width:min(560px,95vw);margin-bottom:14px;">
+    <div style="display:flex;justify-content:space-between;font-size:11px;color:#334155;margin-bottom:5px;font-family:'Space Grotesk',sans-serif;">
+      <span>PROGRESS</span><span id="progressText" style="color:#a78bfa;font-weight:700;">0/24 — 0%</span>
+    </div>
+    <div style="height:4px;background:rgba(255,255,255,.05);border-radius:4px;overflow:hidden;">
+      <div id="progressBar" style="height:100%;width:0%;background:linear-gradient(90deg,#4f46e5,#7c3aed,#a78bfa);border-radius:4px;transition:width .4s;box-shadow:0 0 10px rgba(167,139,250,.5);"></div>
+    </div>
+  </div>
+  <div style="width:min(560px,95vw);">
+    <div id="bingoLetters" style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-bottom:4px;"></div>
+    <div id="bingoGrid" style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px;"></div>
+  </div>
+  <div id="winBanner" style="display:none;width:min(560px,95vw);margin-top:18px;background:linear-gradient(135deg,rgba(251,191,36,.06),rgba(167,139,250,.06));border:1px solid rgba(251,191,36,.3);border-radius:12px;padding:14px 24px;text-align:center;box-shadow:0 0 40px rgba(251,191,36,.15);">
+    <div style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:clamp(15px,3vw,19px);color:#fbbf24;">🏆 BINGO!</div>
+    <div id="winMsg" style="color:#475569;font-size:12px;margin-top:4px;"></div>
+  </div>
+  <div style="display:flex;gap:8px;margin-top:22px;flex-wrap:wrap;justify-content:center;">
+    <button class="btn btn-green"  onclick="saveProgress()">☁️ Save Progress</button>
+    <button class="btn btn-orange" onclick="loadProgress()">📥 Load Progress</button>
+    <button class="btn btn-purple" onclick="copyUrl()">🔗 Share Card</button>
+    <button class="btn btn-ghost"  onclick="reshuffle()">🔀 New Card</button>
+    <button class="btn btn-ghost"  onclick="resetChecks()">↺ Reset</button>
+  </div>
+  <div style="margin-top:12px;font-size:10px;color:#1e293b;letter-spacing:1px;text-transform:uppercase;font-family:'Space Grotesk',sans-serif;text-align:center;">Save/Load uses your RS username · works across any device</div>
+</div>
+
+<!-- ══ LEADERBOARD TAB ════════════════════════════════════════ -->
+<div id="viewLb" style="display:none;width:min(560px,95vw);">
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
+    <div style="font-family:'Space Grotesk',sans-serif;font-size:13px;color:#475569;" id="lbSubtitle">All saved players</div>
+    <button class="btn btn-ghost" style="padding:6px 14px;font-size:10px;" onclick="loadLeaderboard()">
+      <span id="lbRefreshIcon">↻</span> Refresh
+    </button>
+  </div>
+
+  <!-- Summary bar -->
+  <div id="lbSummary" style="display:none;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);border-radius:10px;padding:12px 16px;margin-bottom:16px;display:flex;gap:20px;flex-wrap:wrap;">
+    <div style="text-align:center;">
+      <div id="lbTotalPlayers" style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700;color:#a78bfa;">—</div>
+      <div style="font-size:10px;color:#334155;text-transform:uppercase;letter-spacing:1px;margin-top:2px;">Players</div>
+    </div>
+    <div style="text-align:center;">
+      <div id="lbTotalBingos" style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700;color:#fbbf24;">—</div>
+      <div style="font-size:10px;color:#334155;text-transform:uppercase;letter-spacing:1px;margin-top:2px;">Bingos</div>
+    </div>
+    <div style="text-align:center;">
+      <div id="lbAvgTiles" style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700;color:#34d399;">—</div>
+      <div style="font-size:10px;color:#334155;text-transform:uppercase;letter-spacing:1px;margin-top:2px;">Avg tiles</div>
+    </div>
+  </div>
+
+  <div id="lbList" style="display:flex;flex-direction:column;gap:6px;">
+    <div style="text-align:center;padding:40px;color:#334155;font-size:13px;">Click Refresh to load the leaderboard</div>
+  </div>
+</div>
+
+<script>
+// ── ⚙️  PASTE YOUR SUPABASE CREDENTIALS HERE ─────────────────────────────
+const SUPABASE_URL = "https://ztknmtcilxothvvzveps.supabase.co";
+const SUPABASE_KEY = "sb_publishable_5wK9t7NTph7V88clrwQ5oA_JKGfr246";
+// ──────────────────────────────────────────────────────────────────────────
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const W="https://runescape.wiki/images/";
+const CATS={
+  gwd2:  {label:"GWD2",  color:"#a78bfa"},
+  rasial:{label:"Rasial",color:"#f87171"},
+  telos: {label:"Telos", color:"#fbbf24"},
+  ed1:   {label:"ED1",   color:"#34d399"},
+  ed2:   {label:"ED2",   color:"#60a5fa"},
+  ed3:   {label:"ED3",   color:"#f472b6"},
+  raksha:{label:"Raksha",color:"#fb923c"},
+  other: {label:"Other", color:"#94a3b8"},
+};
+const FIXED=[
+  {id:0, cat:"ed1",   fb:"🐉", img:W+"Ancient_scale_detail.png",               text:"Get 100 Ancient Scales from ED1"},
+  {id:1, cat:"gwd2",  fb:"👟", img:W+"Laceration_boots_detail.png",             text:"Get Laceration Boots"},
+  {id:2, cat:"telos", fb:"😴", img:W+"Dormant_anima_core_helm_detail.png",      text:"Get a dormant drop from Telos"},
+  {id:3, cat:"telos", fb:"⚡", img:W+"Telos,_the_Warden.png",                  text:"Kill Telos at 100% enrage"},
+  {id:4, cat:"telos", fb:"💀", img:W+"Telos,_the_Warden.png",                  text:"Kill Telos at 1000% enrage"},
+  {id:5, cat:"ed2",   fb:"🏹", img:W+"Dragon_Rider_lance_detail.png",           text:"Get a Dragon Rider Lance"},
+  {id:6, cat:"ed3",   fb:"🎯", img:W+"Eldritch_crossbow_stock_detail.png",      text:"Get an Eldritch Crossbow piece"},
+  {id:7, cat:"gwd2",  fb:"💜", img:W+"Crest_of_Zaros_detail.png",               text:"Get a Crest of Zaros drop"},
+  {id:8, cat:"ed3",   fb:"☠️", img:W+"The_Ambassador.png",                      text:"Complete ED3 deathless"},
+  {id:9, cat:"rasial",fb:"🏮", img:W+"Soulbound_lantern_detail.png",            text:"Get the Soulbound Lantern"},
+];
+const FILLER=[
+  {id:10,cat:"other", fb:"📜", img:W+"Clue_scroll_(elite)_detail.png",          text:"10x Elite Clue Scrolls"},
+  {id:11,cat:"gwd2",  fb:"🌙", img:W+"Blade_of_Nymora_detail.png",              text:"Any GWD2 Off-Hand"},
+  {id:12,cat:"raksha",fb:"👟", img:W+"Fleeting_boots_detail.png",               text:"Any Raksha Boots"},
+  {id:13,cat:"other", fb:"🪈", img:W+"Blowpipe_chitin_detail.png",              text:"Any Blowpipe Piece"},
+  {id:14,cat:"other", fb:"💍", img:W+"Ascension_signet_I_detail.png",           text:"Full set of Signets"},
+  {id:15,cat:"other", fb:"👑", img:W+"Dagannoth_kings.png",                     text:"ALL DK Rings"},
+  {id:16,cat:"other", fb:"⚔️", img:W+"Statius%27s_warhammer_detail.png",        text:"Any T78 Weapon from Revs"},
+  {id:17,cat:"other", fb:"🩸", img:W+"Blood_necklace_shard_detail.png",         text:"Blood Necklace Shard"},
+  {id:18,cat:"other", fb:"🧤", img:W+"Gloves_of_passage_detail.png",            text:"Gloves of Passage"},
+  {id:19,cat:"other", fb:"🐾", img:W+"Bandos_chick_detail.png",                 text:"Any Pet"},
+  {id:20,cat:"other", fb:"📡", img:W+"Temple_of_Aminishi_entrance.png",         text:"Any ED Broadcast"},
+  {id:21,cat:"other", fb:"🧤", img:W+"Cinderbane_gloves_detail.png",            text:"Cinderbane / Nightmare Gauntlets"},
+  {id:22,cat:"other", fb:"🌋", img:W+"TokHaar-Kal-Ket_detail.png",              text:"Obtain a Kiln Cape"},
+  {id:23,cat:"other", fb:"🕷️", img:W+"Spider_leg_top_detail.png",               text:"Any Rax Hilt"},
+  {id:24,cat:"other", fb:"🗡️", img:W+"Drygore_rapier_detail.png",               text:"Any Drygore"},
+  {id:25,cat:"other", fb:"✨", img:W+"Holy_elixir_detail.png",                  text:"Holy Elixir"},
+  {id:26,cat:"raksha",fb:"🦈", img:W+"Shadow_spike_detail.png",                 text:"Raksha Codex or Spike"},
+  {id:27,cat:"other", fb:"🗡️", img:W+"Planted_feet_detail.png",                 text:"Any 2 Savage Spear Pieces"},
+  {id:28,cat:"other", fb:"🛡️", img:W+"Armadyl_chestplate_detail.png",           text:"Any GWD1 Chest"},
+  {id:29,cat:"other", fb:"🔮", img:W+"Ancient_elven_ritual_shard_detail.png",   text:"Ancient Elven Ritual Shard"},
+  {id:30,cat:"other", fb:"⛑️", img:W+"Torva_full_helm_detail.png",              text:"Any Nex Helm"},
+  {id:31,cat:"other", fb:"🛡️", img:W+"Malevolent_kiteshield_detail.png",        text:"Any ROTS Shield"},
+  {id:32,cat:"other", fb:"📿", img:W+"Amulet_of_the_forsaken_detail.png",       text:"Amulet of the Forsaken"},
+];
+const ALL_TASKS=[...FIXED,...FILLER];
+const LINES=[[0,1,2,3,4],[5,6,7,8,9],[10,11,12,13,14],[15,16,17,18,19],[20,21,22,23,24],[0,5,10,15,20],[1,6,11,16,21],[2,7,12,17,22],[3,8,13,18,23],[4,9,14,19,24],[0,6,12,18,24],[4,8,12,16,20]];
+const CHARS="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+let grid=[];
+let currentUser=localStorage.getItem("bingo_username")||null;
+let currentTab="card";
+
+// ── Tabs ──────────────────────────────────────────────────────────────────
+function switchTab(tab){
+  currentTab=tab;
+  document.getElementById("viewCard").style.display= tab==="card"?"block":"none";
+  document.getElementById("viewLb").style.display=   tab==="lb"  ?"block":"none";
+  document.getElementById("tabCard").classList.toggle("active", tab==="card");
+  document.getElementById("tabLb").classList.toggle("active",   tab==="lb");
+  if(tab==="lb") loadLeaderboard();
+}
+
+// ── Modal ─────────────────────────────────────────────────────────────────
+function openModal(){ document.getElementById("modalBg").style.display="flex"; setTimeout(()=>document.getElementById("modalInput").focus(),50); }
+function closeModal(){ document.getElementById("modalBg").style.display="none"; }
+function confirmUsername(){
+  const val=document.getElementById("modalInput").value.trim();
+  const err=document.getElementById("modalError");
+  if(!val){err.textContent="Please enter a username.";err.style.display="block";return;}
+  err.style.display="none";
+  setUser(val); closeModal();
+}
+document.getElementById("modalInput").addEventListener("keydown",e=>{ if(e.key==="Enter") confirmUsername(); });
+function setUser(name){
+  currentUser=name;
+  localStorage.setItem("bingo_username",name);
+  document.getElementById("userPillName").textContent=name;
+  document.getElementById("userPillWrap").style.display="flex";
+}
+function changeUser(){
+  currentUser=null; localStorage.removeItem("bingo_username");
+  document.getElementById("userPillWrap").style.display="none";
+  document.getElementById("modalInput").value="";
+  openModal();
+}
+
+// ── Encoding ──────────────────────────────────────────────────────────────
+function countChecks(chkBits){ return chkBits.filter(b=>b).length; }
+function hasBingo(chkBits){
+  // chkBits is 24 values (no free space). Re-insert free at pos 12.
+  const full=Array.from({length:25},(_,i)=>{
+    if(i===12)return 1;
+    return chkBits[i<12?i:i-1]?1:0;
+  });
+  return LINES.some(line=>line.every(i=>full[i]));
+}
+
+function getCardHash(){
+  const ids=grid.filter((_,i)=>i!==12).map(c=>c.task.id);
+  const bits=[];
+  ids.forEach(id=>{for(let b=5;b>=0;b--)bits.push((id>>b)&1);});
+  while(bits.length%6!==0)bits.push(0);
+  let s="";
+  for(let i=0;i<bits.length;i+=6){const v=(bits[i]<<5)|(bits[i+1]<<4)|(bits[i+2]<<3)|(bits[i+3]<<2)|(bits[i+4]<<1)|bits[i+5];s+=CHARS[v];}
+  return s;
+}
+function getChecksHash(){
+  const chks=grid.filter((_,i)=>i!==12).map(c=>c.checked?1:0);
+  const bits=[...chks];
+  while(bits.length%6!==0)bits.push(0);
+  let s="";
+  for(let i=0;i<bits.length;i+=6){const v=(bits[i]<<5)|(bits[i+1]<<4)|(bits[i+2]<<3)|(bits[i+3]<<2)|(bits[i+4]<<1)|bits[i+5];s+=CHARS[v];}
+  return s;
+}
+function decodeChecks(str){
+  const bits=[];
+  for(const ch of str){const v=CHARS.indexOf(ch);if(v<0)return null;for(let b=5;b>=0;b--)bits.push((v>>b)&1);}
+  return bits.slice(0,24);
+}
+function encodeFullUrl(){
+  const ids=grid.filter((_,i)=>i!==12).map(c=>c.task.id);
+  const bits=[];
+  ids.forEach(id=>{for(let b=5;b>=0;b--)bits.push((id>>b)&1);});
+  // no checks in share link
+  while(bits.length%6!==0)bits.push(0);
+  let s="";
+  for(let i=0;i<bits.length;i+=6){const v=(bits[i]<<5)|(bits[i+1]<<4)|(bits[i+2]<<3)|(bits[i+3]<<2)|(bits[i+4]<<1)|bits[i+5];s+=CHARS[v];}
+  return s;
+}
+function decodeFromUrl(str){
+  try{
+    const bits=[];
+    for(const ch of str){const v=CHARS.indexOf(ch);if(v<0)return null;for(let b=5;b>=0;b--)bits.push((v>>b)&1);}
+    const ids=[];for(let i=0;i<24;i++){let v=0;for(let b=0;b<6;b++)v=(v<<1)|(bits[i*6+b]||0);ids.push(v);}
+    const g=Array.from({length:25},(_,pos)=>{
+      if(pos===12)return{task:{id:-1,cat:null,fb:"✦",img:null,text:"FREE SPACE"},checked:true,free:true};
+      const idx=pos<12?pos:pos-1;
+      const task=ALL_TASKS.find(t=>t.id===ids[idx]);
+      if(!task)return null;
+      return{task,checked:false,free:false};
+    });
+    if(g.some(c=>!c))return null;
+    return g;
+  }catch{return null;}
+}
+function applyChecks(g, checksStr){
+  const bits=decodeChecks(checksStr);
+  if(!bits)return;
+  g.forEach((cell,pos)=>{
+    if(pos===12||cell.free)return;
+    const idx=pos<12?pos:pos-1;
+    cell.checked=!!bits[idx];
+  });
+}
+
+// ── Supabase ──────────────────────────────────────────────────────────────
+async function saveProgress(){
+  if(!currentUser){ openModal(); return; }
+  const {error}=await sb.from("bingo_progress").upsert({
+    username:currentUser.toLowerCase(),
+    card_hash:getCardHash(),
+    checks:getChecksHash(),
+    updated_at:new Date().toISOString()
+  },{onConflict:"username"});
+  if(error){ showToast("❌ Save failed — check Supabase setup","#f87171"); console.error(error); }
+  else showToast(`✅ Saved as "${currentUser}"!`,"#34d399");
+}
+
+async function loadProgress(){
+  const name=(currentUser||prompt("Enter RS username to load:",""))?.trim();
+  if(!name)return;
+  showToast("⏳ Loading...","#60a5fa");
+  const {data,error}=await sb.from("bingo_progress").select("card_hash,checks").eq("username",name.toLowerCase()).single();
+  if(error||!data){ showToast(`❌ No save found for "${name}"`,"#f87171"); return; }
+  const g=decodeFromUrl(data.card_hash);
+  if(!g){ showToast("❌ Save data corrupted","#f87171"); return; }
+  applyChecks(g, data.checks);
+  grid=g; setUser(name); render();
+  showToast(`📥 Loaded "${name}"'s progress!`,"#a78bfa");
+}
+
+async function loadLeaderboard(){
+  const icon=document.getElementById("lbRefreshIcon");
+  icon.innerHTML='<span class="spin">↻</span>';
+  document.getElementById("lbList").innerHTML=`<div style="text-align:center;padding:40px;color:#334155;font-size:13px;">Loading...</div>`;
+
+  const {data,error}=await sb.from("bingo_progress").select("username,checks,updated_at").order("updated_at",{ascending:false});
+  icon.textContent="↻";
+
+  if(error||!data){
+    document.getElementById("lbList").innerHTML=`<div style="text-align:center;padding:40px;color:#f87171;font-size:13px;">❌ Failed to load — check Supabase setup</div>`;
+    return;
+  }
+  if(data.length===0){
+    document.getElementById("lbList").innerHTML=`<div style="text-align:center;padding:40px;color:#334155;font-size:13px;">No players saved yet. Be the first! ⚔️</div>`;
+    return;
+  }
+
+  // Score each player
+  const scored=data.map(row=>{
+    const bits=decodeChecks(row.checks)||[];
+    const tiles=countChecks(bits);
+    const bingo=hasBingo(bits);
+    return{username:row.username, tiles, bingo, updated_at:row.updated_at};
+  }).sort((a,b)=>b.tiles-a.tiles||a.username.localeCompare(b.username));
+
+  // Summary stats
+  const totalBingos=scored.filter(r=>r.bingo).length;
+  const avgTiles=scored.length?Math.round(scored.reduce((s,r)=>s+r.tiles,0)/scored.length):0;
+  document.getElementById("lbTotalPlayers").textContent=scored.length;
+  document.getElementById("lbTotalBingos").textContent=totalBingos;
+  document.getElementById("lbAvgTiles").textContent=avgTiles;
+  document.getElementById("lbSummary").style.display="flex";
+  document.getElementById("lbSubtitle").textContent=`${scored.length} player${scored.length!==1?"s":""} saved`;
+
+  // Rows
+  const rankIcons=["🥇","🥈","🥉"];
+  const rankClasses=["gold","silver","bronze"];
+  document.getElementById("lbList").innerHTML=scored.map((row,i)=>{
+    const isMe=currentUser&&row.username===currentUser.toLowerCase();
+    const pct=Math.round((row.tiles/24)*100);
+    const ago=timeAgo(row.updated_at);
+    const rankDisplay=i<3
+      ? `<span style="font-size:18px">${rankIcons[i]}</span>`
+      : `<span class="lb-rank ${rankClasses[i]||''}">${i+1}</span>`;
+    return`<div class="lb-row${isMe?" me":""}">
+      <div style="width:28px;text-align:center;flex-shrink:0">${rankDisplay}</div>
+      <div style="flex:1;min-width:0">
+        <div class="lb-name">${escHtml(row.username)}${row.bingo?' <span class="lb-bingo" title="Bingo!">🏆</span>':''}</div>
+        <div class="lb-updated">${ago}</div>
+      </div>
+      <div class="lb-bar-wrap">
+        <div style="display:flex;justify-content:space-between;font-size:9px;color:#334155;margin-bottom:3px;font-family:'Space Grotesk',sans-serif;">
+          <span>${row.tiles}/24</span><span>${pct}%</span>
+        </div>
+        <div class="lb-bar-track"><div class="lb-bar-fill" style="width:${pct}%"></div></div>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function timeAgo(iso){
+  const s=Math.floor((Date.now()-new Date(iso))/1000);
+  if(s<60)return"just now";
+  if(s<3600)return`${Math.floor(s/60)}m ago`;
+  if(s<86400)return`${Math.floor(s/3600)}h ago`;
+  return`${Math.floor(s/86400)}d ago`;
+}
+function escHtml(s){ return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+
+// ── Card logic ────────────────────────────────────────────────────────────
+function shuffle(a){const b=[...a];for(let i=b.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[b[i],b[j]]=[b[j],b[i]];}return b;}
+
+function buildCard(){
+  const pool=shuffle([...FIXED,...shuffle(FILLER).slice(0,14)]);
+  grid=Array.from({length:25},(_,i)=>{
+    if(i===12)return{task:{id:-1,cat:null,fb:"✦",img:null,text:"FREE SPACE"},checked:true,free:true};
+    return{task:pool[i<12?i:i-1],checked:false,free:false};
+  });
+}
+function loadFromHash(){
+  const hash=window.location.hash.slice(1);if(!hash)return null;
+  const g=decodeFromUrl(hash.slice(1));return g;
+}
+function copyUrl(){
+  const url=window.location.href.split("#")[0]+"#c"+encodeFullUrl();
+  navigator.clipboard.writeText(url).then(()=>showToast("🔗 Card link copied!","#a78bfa")).catch(()=>window.prompt("Copy this link:",url));
+}
+function showToast(msg,color){
+  const t=document.getElementById("toast");
+  t.textContent=msg;t.style.background=color+"22";t.style.border="1px solid "+color+"55";t.style.color=color;
+  t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2800);
+}
+function makeImg(task){
+  if(!task.img)return`<span style="font-size:18px;line-height:1">${task.fb}</span>`;
+  return`<img src="${task.img}" alt="" onerror="this.style.display='none';this.nextSibling.style.display='inline'"><span style="display:none;font-size:18px;line-height:1">${task.fb}</span>`;
+}
+function reshuffle(){buildCard();window.location.hash="";render();}
+function resetChecks(){grid.forEach((c,i)=>{if(!c.free)c.checked=false;});render();}
+
+function render(){
+  const activeCats=new Set(grid.filter(c=>c.task.cat).map(c=>c.task.cat));
+  document.getElementById("legend").innerHTML=Object.entries(CATS).filter(([k])=>activeCats.has(k)).map(([k,c])=>`<div style="display:flex;align-items:center;gap:4px;font-size:10px"><div style="width:8px;height:8px;border-radius:2px;background:${c.color};box-shadow:0 0 6px ${c.color}60"></div><span style="color:${c.color};font-weight:700;letter-spacing:.5px">${c.label}</span></div>`).join("");
+
+  const lcols=["#a78bfa","#60a5fa","#34d399","#fbbf24","#f472b6"];
+  document.getElementById("bingoLetters").innerHTML=["B","I","N","G","O"].map((l,i)=>`<div style="text-align:center;font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:clamp(18px,4vw,26px);color:${lcols[i]};text-shadow:0 0 16px ${lcols[i]}80;padding:4px 0">${l}</div>`).join("");
+
+  const done=grid.filter((c,i)=>c.checked&&i!==12).length;
+  const pct=Math.round((done/24)*100);
+  document.getElementById("progressText").textContent=`${done}/24 — ${pct}%`;
+  document.getElementById("progressBar").style.width=pct+"%";
+
+  const winLines=LINES.filter(line=>line.every(i=>grid[i].checked));
+  const winSet=new Set(winLines.flat());
+  const wb=document.getElementById("winBanner");
+  if(winLines.length>0){wb.style.display="block";document.getElementById("winMsg").textContent=winLines.length===1?"One line down — keep pushing for the full board!":winLines.length+" lines complete — absolute legend.";}
+  else wb.style.display="none";
+
+  const g=document.getElementById("bingoGrid");g.innerHTML="";
+  grid.forEach((cell,i)=>{
+    const cat=cell.task.cat?CATS[cell.task.cat]:null;
+    const div=document.createElement("div");
+    div.className="cell"+(cell.checked?" chk":"")+(cell.free?" free":"")+(winSet.has(i)?" win":"");
+    if(cat&&!cell.checked)div.style.borderColor=cat.color+"20";
+    div.innerHTML=
+      (cat?`<div class="tag" style="background:${cat.color}18;color:${cat.color};border:1px solid ${cat.color}30">${cat.label}</div>`:"")+
+      (cell.checked&&!cell.free?`<div style="position:absolute;top:4px;right:5px;font-size:10px;color:#10b981;font-weight:700">✓</div>`:"")+
+      `<div style="display:flex;align-items:center;justify-content:center;margin-bottom:3px">${makeImg(cell.task)}</div>`+
+      `<div style="font-size:clamp(6px,1.3vw,8.5px);line-height:1.3;font-weight:500;color:${cell.free?"#c4b5fd":cell.checked?"#6ee7b7":"#94a3b8"};font-family:'Inter',sans-serif">${cell.task.text}</div>`;
+    if(!cell.free)div.addEventListener("click",()=>{grid[i].checked=!grid[i].checked;render();});
+    g.appendChild(div);
+  });
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────
+const fromHash=loadFromHash();
+if(fromHash){grid=fromHash;}else{buildCard();}
+render();
+if(currentUser){setUser(currentUser);closeModal();}
+else setTimeout(openModal,400);
+</script>
+</body>
+</html>
